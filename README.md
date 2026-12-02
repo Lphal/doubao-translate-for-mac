@@ -40,3 +40,7 @@ swift run DoubaoTranslate
 
 调试构建仍是普通 SwiftPM 可执行文件；需要稳定的菜单栏、登录和辅助功能行为时，请运行打包后的 `.app`。
 
+## 技术文档
+
+- [豆包浏览器插件逆向记录](docs/reverse-engineering.md)
+
