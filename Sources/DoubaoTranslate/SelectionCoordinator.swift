@@ -1,0 +1,201 @@
+import AppKit
+import Combine
+import DoubaoTranslateCore
+
+@MainActor
+final class SelectionCoordinator {
+    private weak var model: AppModel?
+    private var globalMouseMonitor: Any?
+    private var globalMouseDownMonitor: Any?
+    private var localMouseMonitor: Any?
+    private var lastMouseDownPoint: NSPoint?
+    private var pendingCaptureTask: Task<Void, Never>?
+    private var authWaitTask: Task<Void, Never>?
+    private var lastCapture: SelectionCapture?
+    private let panels: SelectionPanels
+
+    init(panels: SelectionPanels) {
+        self.panels = panels
+    }
+
+    /// 结果面板固定后只能手动关闭（点 X 或菜单里的隐藏命令）；
+    /// 未固定时保持悬浮，但点击其他窗口会自动关闭。
+    private var isResultPanelPinned: Bool {
+        UserDefaults.standard.object(forKey: "pinSelectionPanelOnTop") as? Bool ?? true
+    }
+
+    /// 划词总开关与黑名单只影响自动弹泡；快捷键/菜单的显式翻译不受限。
+    private var isAutoSelectionEnabled: Bool {
+        guard let model, model.selectionTranslationEnabled else {
+            return false
+        }
+        guard let bundleID = NSWorkspace.shared.frontmostApplication?.bundleIdentifier else {
+            return true
+        }
+        return !model.selectionBlacklist.contains { $0.bundleID == bundleID }
+    }
+
+    func start(model: AppModel) {
+        guard self.model == nil else {
+            return
+        }
+        self.model = model
+        panels.onTranslateRequested = { [weak self] capture in
+            self?.translate(capture: capture, showResultImmediately: true)
+        }
+
+        globalMouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseUp]) { [weak self] event in
+            Task { @MainActor in
+                self?.handleMouseUp(clickCount: event.clickCount)
+            }
+        }
+
+        // 记录按下位置：⌘C 兜底只允许拖选/双击这类“选择手势”触发，
+        // 避免纯单击误触（VS Code 空选区按 ⌘C 会复制光标所在行）。
+        globalMouseDownMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown]) { [weak self] _ in
+            Task { @MainActor in
+                self?.lastMouseDownPoint = NSEvent.mouseLocation
+            }
+        }
+
+        // 全局监听收不到本应用内的事件，这里补一个本地监听：
+        // 未固定时，点击本应用其他窗口（主窗口/设置）也关闭结果面板。
+        localMouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown]) { [weak self] event in
+            MainActor.assumeIsolated {
+                guard
+                    let self,
+                    !self.isResultPanelPinned,
+                    let window = event.window,
+                    window.canBecomeMain,
+                    !self.panels.isResultWindow(window)
+                else {
+                    return
+                }
+                self.panels.hideResult()
+            }
+            return event
+        }
+    }
+
+    func stop() {
+        pendingCaptureTask?.cancel()
+        authWaitTask?.cancel()
+        if let globalMouseMonitor {
+            NSEvent.removeMonitor(globalMouseMonitor)
+        }
+        globalMouseMonitor = nil
+        if let globalMouseDownMonitor {
+            NSEvent.removeMonitor(globalMouseDownMonitor)
+        }
+        globalMouseDownMonitor = nil
+        if let localMouseMonitor {
+            NSEvent.removeMonitor(localMouseMonitor)
+        }
+        localMouseMonitor = nil
+    }
+
+    func translateCurrentSelection() {
+        Task { [weak self] in
+            guard
+                let self,
+                let capture = await SelectionReader.captureWithFallback()
+            else {
+                return
+            }
+            self.translate(capture: capture, showResultImmediately: true)
+        }
+    }
+
+    func translateClipboard() {
+        guard let text = SelectionReader.clipboardText() else {
+            return
+        }
+        let anchor = NSRect(origin: NSEvent.mouseLocation, size: .zero)
+        let capture = SelectionCapture(text: text, anchor: anchor)
+        translate(capture: capture, showResultImmediately: true)
+    }
+
+    func hidePanels() {
+        pendingCaptureTask?.cancel()
+        panels.hideAll()
+        lastCapture = nil
+    }
+
+    private func handleMouseUp(clickCount: Int) {
+        let mouseLocation = NSEvent.mouseLocation
+        if panels.contains(mouseLocation) {
+            return
+        }
+        if !panels.isBubbleVisible && !isResultPanelPinned {
+            panels.hideAll()
+        }
+
+        guard isAutoSelectionEnabled else {
+            panels.hideBubble()
+            return
+        }
+
+        pendingCaptureTask?.cancel()
+        pendingCaptureTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(220))
+            guard let self, !Task.isCancelled else {
+                return
+            }
+            // 只有拖选或双击才允许 ⌘C 兜底，纯单击不是选择手势。
+            let isSelectionGesture = clickCount >= 2 ||
+                (self.lastMouseDownPoint.map {
+                    hypot($0.x - mouseLocation.x, $0.y - mouseLocation.y) >= 3
+                } ?? false)
+            guard
+                let capture = await SelectionReader.captureWithFallback(
+                    preferredAnchor: mouseLocation,
+                    allowCopyFallback: isSelectionGesture
+                )
+            else {
+                self.panels.hideBubble()
+                return
+            }
+            if capture == self.lastCapture {
+                return
+            }
+            self.lastCapture = capture
+            self.panels.showBubble(for: capture)
+        }
+    }
+
+    private func translate(capture: SelectionCapture, showResultImmediately: Bool) {
+        guard let model else {
+            return
+        }
+        panels.hideBubble()
+
+        if model.authState == .checking {
+            // 启动时的登录检查尚未完成：等检查结束再决定，避免误弹登录框。
+            authWaitTask?.cancel()
+            authWaitTask = Task { [weak self, weak model] in
+                await model?.waitForBootstrap()
+                guard let self, let model, !Task.isCancelled else {
+                    return
+                }
+                if model.authState.isSignedIn {
+                    self.translate(capture: capture, showResultImmediately: showResultImmediately)
+                } else {
+                    RuntimeCoordinator.shared.openMainWindow()
+                    model.showLogin()
+                }
+            }
+            return
+        }
+
+        if !model.authState.isSignedIn {
+            RuntimeCoordinator.shared.openMainWindow()
+            model.showLogin()
+            return
+        }
+
+        model.translateSelection(capture.text)
+        if showResultImmediately {
+            panels.showResult(relativeTo: capture.anchor, model: model)
+        }
+    }
+}

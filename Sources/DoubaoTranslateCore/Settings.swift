@@ -1,0 +1,118 @@
+import Foundation
+
+public enum GlobalShortcutOption: String, CaseIterable, Codable, Sendable {
+    case optionD
+    case controlOptionT
+    case commandShiftT
+    case disabled
+
+    public var displayName: String {
+        switch self {
+        case .optionD:
+            "⌥D"
+        case .controlOptionT:
+            "⌃⌥T"
+        case .commandShiftT:
+            "⇧⌘T"
+        case .disabled:
+            "关闭"
+        }
+    }
+}
+
+/// 划词黑名单条目：这些应用里选中文字不自动弹出翻译。
+public struct BlacklistedApp: Codable, Equatable, Identifiable, Hashable, Sendable {
+    public let bundleID: String
+    public let name: String
+
+    public var id: String { bundleID }
+
+    public init(bundleID: String, name: String) {
+        self.bundleID = bundleID
+        self.name = name
+    }
+}
+
+public final class AppSettings: @unchecked Sendable {
+    private enum Key {
+        static let targetLanguage = "targetLanguageCode"
+        static let service = "translationService"
+        static let shortcut = "globalShortcut"
+        static let onboardingCompleted = "onboardingCompleted"
+        static let selectionTranslationEnabled = "selectionTranslationEnabled"
+        static let selectionBlacklist = "selectionBlacklist"
+    }
+
+    private let defaults: UserDefaults
+
+    public init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+    }
+
+    public var targetLanguageCode: String? {
+        get { defaults.string(forKey: Key.targetLanguage) }
+        set { defaults.set(newValue, forKey: Key.targetLanguage) }
+    }
+
+    public var service: TranslationService {
+        get {
+            guard
+                let rawValue = defaults.string(forKey: Key.service),
+                let service = TranslationService(rawValue: rawValue)
+            else {
+                return .doubao
+            }
+            return service
+        }
+        set {
+            defaults.set(newValue.rawValue, forKey: Key.service)
+        }
+    }
+
+    public var shortcut: GlobalShortcutOption {
+        get {
+            guard
+                let rawValue = defaults.string(forKey: Key.shortcut),
+                let shortcut = GlobalShortcutOption(rawValue: rawValue)
+            else {
+                return .optionD
+            }
+            return shortcut
+        }
+        set {
+            defaults.set(newValue.rawValue, forKey: Key.shortcut)
+        }
+    }
+
+    public var onboardingCompleted: Bool {
+        get { defaults.bool(forKey: Key.onboardingCompleted) }
+        set { defaults.set(newValue, forKey: Key.onboardingCompleted) }
+    }
+
+    /// 划词总开关，默认开启。
+    public var selectionTranslationEnabled: Bool {
+        get {
+            guard defaults.object(forKey: Key.selectionTranslationEnabled) != nil else {
+                return true
+            }
+            return defaults.bool(forKey: Key.selectionTranslationEnabled)
+        }
+        set { defaults.set(newValue, forKey: Key.selectionTranslationEnabled) }
+    }
+
+    /// 划词黑名单：这些应用里选中文字不自动弹出翻译。
+    public var selectionBlacklist: [BlacklistedApp] {
+        get {
+            guard
+                let data = defaults.data(forKey: Key.selectionBlacklist),
+                let apps = try? JSONDecoder().decode([BlacklistedApp].self, from: data)
+            else {
+                return []
+            }
+            return apps
+        }
+        set {
+            defaults.set(try? JSONEncoder().encode(newValue), forKey: Key.selectionBlacklist)
+        }
+    }
+}
