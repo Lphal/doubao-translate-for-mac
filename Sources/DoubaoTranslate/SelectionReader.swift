@@ -9,6 +9,10 @@ struct SelectionCapture: Equatable {
 }
 
 enum SelectionReader {
+    private static let accessibilityMessagingTimeout: Float = 0.75
+
+    @MainActor private static var isCopyFallbackActive = false
+
     static func capture(
         preferredAnchor: NSPoint? = nil,
         includeFormatting: Bool = false
@@ -24,6 +28,10 @@ enum SelectionReader {
         }
 
         let applicationElement = AXUIElementCreateApplication(application.processIdentifier)
+        AXUIElementSetMessagingTimeout(
+            applicationElement,
+            accessibilityMessagingTimeout
+        )
         guard
             let focusedElement = copyAttribute(applicationElement, kAXFocusedUIElementAttribute)
         else {
@@ -86,6 +94,10 @@ enum SelectionReader {
         // Chromium 系浏览器（Edge 等）与 Electron 应用（VS Code）不会主动构建辅助功能树，
         // Firefox 的网页内容无障碍默认也关闭；显式请求启用后重试。
         let appElement = AXUIElementCreateApplication(application.processIdentifier)
+        AXUIElementSetMessagingTimeout(
+            appElement,
+            accessibilityMessagingTimeout
+        )
         AXUIElementSetAttributeValue(
             appElement, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue
         )
@@ -93,6 +105,9 @@ enum SelectionReader {
             appElement, "AXManualAccessibility" as CFString, kCFBooleanTrue
         )
         try? await Task.sleep(for: .milliseconds(150))
+        guard !Task.isCancelled else {
+            return nil
+        }
         if let capture = capture(preferredAnchor: preferredAnchor) {
             return capture
         }
@@ -173,6 +188,9 @@ enum SelectionReader {
     /// 兜底：模拟 ⌘C，从剪贴板读取选中文本；无论成功与否都尽量恢复原剪贴板内容。
     @MainActor
     private static func captureViaCopyCommand(preferredAnchor: NSPoint?) async -> SelectionCapture? {
+        guard !isCopyFallbackActive else {
+            return nil
+        }
         guard
             let application = NSWorkspace.shared.frontmostApplication,
             application.processIdentifier != ProcessInfo.processInfo.processIdentifier,
@@ -182,8 +200,13 @@ enum SelectionReader {
             return nil
         }
 
+        isCopyFallbackActive = true
+        defer {
+            isCopyFallbackActive = false
+        }
+
         let pasteboard = NSPasteboard.general
-        let savedItems = pasteboard.pasteboardItems
+        let savedPasteboard = PasteboardSnapshot(pasteboard)
         let previousChangeCount = pasteboard.changeCount
 
         guard
@@ -200,20 +223,24 @@ enum SelectionReader {
 
         var copiedText: String?
         var copiedAttributedText: NSAttributedString?
+        var copiedChangeCount: Int?
         for _ in 0..<12 {
             try? await Task.sleep(for: .milliseconds(25))
+            guard !Task.isCancelled else {
+                break
+            }
             if pasteboard.changeCount != previousChangeCount {
+                copiedChangeCount = pasteboard.changeCount
                 copiedText = pasteboard.string(forType: .string)
                 copiedAttributedText = SelectionRichText.attributedString(from: pasteboard)
                 break
             }
         }
 
-        if pasteboard.changeCount != previousChangeCount {
-            pasteboard.clearContents()
-            if let savedItems, !savedItems.isEmpty {
-                pasteboard.writeObjects(savedItems)
-            }
+        // 只在剪贴板仍然是我们刚写入的复制结果时恢复，避免覆盖用户期间的新复制。
+        if let copiedChangeCount,
+           pasteboard.changeCount == copiedChangeCount {
+            savedPasteboard?.restore(to: pasteboard)
         }
 
         guard let copiedText else {
@@ -370,4 +397,49 @@ enum SelectionReader {
         return value
     }
 
+}
+
+/// `NSPasteboardItem` 不能从原 pasteboard 取下后再次写入同一个 pasteboard，
+/// 否则 AppKit 会抛出“already associated with another pasteboard”异常。
+/// 在模拟复制前把每个 item 的数据复制成快照，再基于快照恢复。
+private struct PasteboardSnapshot {
+    private struct Item {
+        let dataByType: [NSPasteboard.PasteboardType: Data]
+    }
+
+    private let items: [Item]
+
+    init?(_ pasteboard: NSPasteboard) {
+        guard let pasteboardItems = pasteboard.pasteboardItems,
+              !pasteboardItems.isEmpty
+        else {
+            return nil
+        }
+
+        let snapshots = pasteboardItems.compactMap { item -> Item? in
+            var dataByType: [NSPasteboard.PasteboardType: Data] = [:]
+            for type in item.types {
+                if let data = item.data(forType: type) {
+                    dataByType[type] = data
+                }
+            }
+            return dataByType.isEmpty ? nil : Item(dataByType: dataByType)
+        }
+        guard !snapshots.isEmpty else {
+            return nil
+        }
+        items = snapshots
+    }
+
+    func restore(to pasteboard: NSPasteboard) {
+        pasteboard.clearContents()
+        let restoredItems = items.map { snapshot in
+            let item = NSPasteboardItem()
+            for (type, data) in snapshot.dataByType {
+                item.setData(data, forType: type)
+            }
+            return item
+        }
+        pasteboard.writeObjects(restoredItems)
+    }
 }

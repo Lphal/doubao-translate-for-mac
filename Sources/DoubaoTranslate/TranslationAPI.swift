@@ -31,17 +31,13 @@ final class TranslationAPI: ObservableObject {
     @Published private(set) var hasAttemptedAuthentication = false
 
     private let cookieStore = WKWebsiteDataStore.default().httpCookieStore
-    private let urlSession: URLSession
+    private var urlSession: URLSession
     private let instanceID: String
     private let webTabID = UUID().uuidString
     private var didWarmCookieStore = false
 
     init() {
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.timeoutIntervalForRequest = 30
-        configuration.timeoutIntervalForResource = 45
-        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
-        urlSession = URLSession(configuration: configuration)
+        urlSession = Self.makeURLSession()
 
         if let storedID = UserDefaults.standard.string(forKey: "requestInstanceID") {
             instanceID = storedID
@@ -52,6 +48,13 @@ final class TranslationAPI: ObservableObject {
             UserDefaults.standard.set(generatedID, forKey: "requestInstanceID")
             instanceID = generatedID
         }
+    }
+
+    /// 长时间闲置或系统休眠后，HTTP/2 连接可能处于失效状态。
+    /// 超时后重建 session，让下一次翻译从新连接开始。
+    func resetConnection() {
+        urlSession.invalidateAndCancel()
+        urlSession = Self.makeURLSession()
     }
 
     func authStatus() async throws -> AuthState {
@@ -254,6 +257,14 @@ final class TranslationAPI: ObservableObject {
         for cookie in cookies {
             await cookieStore.setCookie(cookie)
         }
+    }
+
+    private static func makeURLSession() -> URLSession {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.timeoutIntervalForRequest = 30
+        configuration.timeoutIntervalForResource = 45
+        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+        return URLSession(configuration: configuration)
     }
 }
 

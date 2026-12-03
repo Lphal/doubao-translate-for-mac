@@ -184,6 +184,7 @@ public enum TranslationAPIError: Error, Equatable, LocalizedError, Sendable {
     case server(code: Int, message: String)
     case http(status: Int, message: String)
     case disconnected
+    case timedOut
 
     public var errorDescription: String? {
         switch self {
@@ -201,6 +202,8 @@ public enum TranslationAPIError: Error, Equatable, LocalizedError, Sendable {
             message.isEmpty ? "网络请求失败（HTTP \(status)）" : message
         case .disconnected:
             "无法连接豆包服务，请检查网络"
+        case .timedOut:
+            "翻译请求超时，请重试"
         }
     }
 }

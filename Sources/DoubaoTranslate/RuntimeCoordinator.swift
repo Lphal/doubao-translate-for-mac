@@ -28,6 +28,13 @@ final class RuntimeCoordinator {
         hotKeyManager.register(model.shortcutOption)
     }
 
+    /// 系统休眠、会话切换后重新注册快捷键并刷新权限，避免 Carbon 注册或
+    /// Accessibility 状态停留在激活前的旧值。
+    func recoverAfterActivation() {
+        hotKeyManager.register(model.shortcutOption)
+        model.refreshAccessibilityPermission()
+    }
+
     func translateCurrentSelection() {
         selection.translateCurrentSelection()
     }

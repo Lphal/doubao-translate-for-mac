@@ -62,6 +62,7 @@ final class AppModel: ObservableObject {
 
     private let languageClient = TranslationLanguageClient()
     private let speechSynthesizer = AVSpeechSynthesizer()
+    private static let translationTimeout: Duration = .seconds(35)
     private var translationTask: Task<Void, Never>?
     private var autoTranslateTask: Task<Void, Never>?
     private var bootstrapTask: Task<Void, Never>?
@@ -535,7 +536,7 @@ final class AppModel: ObservableObject {
 
         translationTask = Task {
             do {
-                let translated = try await api.translate(request)
+                let translated = try await translateWithTimeout(request)
                 try Task.checkCancellation()
                 updateOutputState(for: origin) {
                     $0.result = translated
@@ -547,6 +548,9 @@ final class AppModel: ObservableObject {
             } catch let error as TranslationAPIError {
                 guard !Task.isCancelled else {
                     return
+                }
+                if error == .timedOut {
+                    api.resetConnection()
                 }
                 if error == .authenticationExpired {
                     authState = .expired
@@ -565,6 +569,30 @@ final class AppModel: ObservableObject {
                     $0.isTranslating = false
                 }
             }
+        }
+    }
+
+    /// URLSession 的流式响应偶尔会保持连接但不结束；给整个翻译流程再加一道硬超时。
+    private func translateWithTimeout(
+        _ request: TranslationRequest
+    ) async throws -> TranslationResult {
+        let api = self.api
+        return try await withThrowingTaskGroup(of: TranslationResult.self) { group in
+            group.addTask {
+                try await api.translate(request)
+            }
+            group.addTask {
+                try await Task.sleep(for: Self.translationTimeout)
+                throw TranslationAPIError.timedOut
+            }
+
+            defer {
+                group.cancelAll()
+            }
+            guard let result = try await group.next() else {
+                throw TranslationAPIError.timedOut
+            }
+            return result
         }
     }
 

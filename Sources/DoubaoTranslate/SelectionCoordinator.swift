@@ -150,10 +150,11 @@ final class SelectionCoordinator {
                     allowCopyFallback: isSelectionGesture
                 )
             else {
+                self.lastCapture = nil
                 self.panels.hideBubble()
                 return
             }
-            if capture == self.lastCapture {
+            if capture == self.lastCapture, self.panels.isBubbleVisible {
                 return
             }
             self.lastCapture = capture
@@ -191,8 +192,17 @@ final class SelectionCoordinator {
             return
         }
 
-        Task { [weak self, weak model] in
-            guard let self, let model, !Task.isCancelled else {
+        // 富文本补全可能涉及浏览器辅助功能或剪贴板兜底，先让结果窗口出现，
+        // 避免这段准备时间被误认为快捷键没有响应。
+        if showResultImmediately {
+            panels.showResult(
+                relativeTo: capture.anchor,
+                model: model
+            )
+        }
+
+        Task { [weak model] in
+            guard let model, !Task.isCancelled else {
                 return
             }
             let enrichedCapture = await SelectionReader.enrichFormatting(capture)
@@ -203,12 +213,6 @@ final class SelectionCoordinator {
                 enrichedCapture.text,
                 formattedText: enrichedCapture.formattedText
             )
-            if showResultImmediately {
-                self.panels.showResult(
-                    relativeTo: enrichedCapture.anchor,
-                    model: model
-                )
-            }
         }
     }
 }

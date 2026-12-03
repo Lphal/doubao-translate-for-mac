@@ -85,6 +85,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidBecomeActive(_ notification: Notification) {
+        RuntimeCoordinator.shared.recoverAfterActivation()
         if !NSApp.windows.contains(where: \.isVisible) {
             RuntimeCoordinator.shared.openMainWindow()
         }
