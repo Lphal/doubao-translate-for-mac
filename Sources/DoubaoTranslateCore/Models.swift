@@ -67,21 +67,41 @@ public struct TranslationRequest: Equatable, Sendable {
     public let sourceLanguageCode: String?
     public let targetLanguageCode: String
     public let service: TranslationService
+    public let formattedText: String?
 
     public init(
         text: String,
         sourceLanguageCode: String?,
         targetLanguageCode: String,
-        service: TranslationService
+        service: TranslationService,
+        formattedText: String? = nil
     ) {
         self.text = text
         self.sourceLanguageCode = sourceLanguageCode
         self.targetLanguageCode = targetLanguageCode
         self.service = service
+        self.formattedText = formattedText
     }
 
     public var normalizedText: String {
         text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// 富文本格式只在原文确实带有结构时使用，避免普通文本中的
+    /// Markdown 符号被翻译服务误认为格式语法。
+    public var normalizedFormattedText: String? {
+        guard let formattedText else {
+            return nil
+        }
+        let formatted = formattedText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !formatted.isEmpty, formatted != normalizedText else {
+            return nil
+        }
+        return formatted
+    }
+
+    public var apiText: String {
+        normalizedFormattedText ?? normalizedText
     }
 
     public func validate() throws {
@@ -121,6 +141,7 @@ public struct TranslationResult: Equatable, Sendable {
     public let targetLanguageCode: String
     public let service: TranslationService
     public let logID: String?
+    public let isFormatted: Bool
 
     public init(
         sourceText: String,
@@ -128,7 +149,8 @@ public struct TranslationResult: Equatable, Sendable {
         detectedSourceLanguageCode: String?,
         targetLanguageCode: String,
         service: TranslationService,
-        logID: String?
+        logID: String?,
+        isFormatted: Bool = false
     ) {
         self.sourceText = sourceText
         self.translatedText = translatedText
@@ -136,6 +158,7 @@ public struct TranslationResult: Equatable, Sendable {
         self.targetLanguageCode = targetLanguageCode
         self.service = service
         self.logID = logID
+        self.isFormatted = isFormatted
     }
 }
 

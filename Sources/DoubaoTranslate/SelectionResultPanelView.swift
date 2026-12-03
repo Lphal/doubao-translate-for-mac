@@ -9,12 +9,6 @@ struct SelectionResultPanelView: View {
     @Environment(\.displayScale) private var displayScale
     /// 与系统窗口一致的圆角（实测主窗口约 11pt）。
     private let panelCornerRadius: CGFloat = 11
-    /// 译文最多显示 5 行，超出后出现滚动条。
-    private static let resultTextMaxVisibleHeight = TextLineMetrics.maxVisibleHeight(
-        forLines: 5,
-        fontSize: 15
-    )
-
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
@@ -35,14 +29,12 @@ struct SelectionResultPanelView: View {
                     Image(systemName: pinOnTop ? "pin.fill" : "pin")
                         .font(.system(size: 10, weight: .bold))
                         .rotationEffect(.degrees(45))
-                        .frame(width: 24, height: 24)
+                        .headerIconHover(size: 24)
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(
                     pinOnTop ? AnyShapeStyle(UITheme.accent) : AnyShapeStyle(.secondary)
                 )
-                .background(Color.primary.opacity(0.055))
-                .clipShape(Circle())
                 .help(
                     pinOnTop
                         ? "取消固定（点击外部将关闭面板）"
@@ -53,12 +45,10 @@ struct SelectionResultPanelView: View {
                 } label: {
                     Image(systemName: "xmark")
                         .font(.system(size: 10, weight: .bold))
-                        .frame(width: 24, height: 24)
+                        .headerIconHover(size: 24)
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(.secondary)
-                .background(Color.primary.opacity(0.055))
-                .clipShape(Circle())
             }
             .padding(.horizontal, 14)
             .padding(.top, 12)
@@ -85,7 +75,10 @@ struct SelectionResultPanelView: View {
 
                 TranslationResultContent(
                     model: model,
-                    resultTextMaxVisibleHeight: Self.resultTextMaxVisibleHeight
+                    origin: .selection,
+                    resultTextMaxVisibleHeight: TranslationTextLayout.resultMaxVisibleHeight(
+                        lines: model.selectionResultMaxLines
+                    )
                 )
                 .frame(maxWidth: .infinity, alignment: .topLeading)
             }

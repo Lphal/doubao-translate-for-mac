@@ -75,7 +75,8 @@ public enum ArticleStreamTranslationParser {
             detectedSourceLanguageCode: detectedLanguageCode,
             targetLanguageCode: request.targetLanguageCode,
             service: request.service,
-            logID: logID
+            logID: logID,
+            isFormatted: request.normalizedFormattedText != nil
         )
     }
 

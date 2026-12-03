@@ -18,6 +18,13 @@ enum TranslationOrigin: Equatable {
 
 @MainActor
 final class AppModel: ObservableObject {
+    private struct TranslationOutputState {
+        var result: TranslationResult?
+        var errorMessage: String?
+        var isTranslating = false
+        var request: TranslationRequest?
+    }
+
     static let shared = AppModel()
 
     @Published var sourceText = "" {
@@ -25,8 +32,11 @@ final class AppModel: ObservableObject {
             guard sourceText != oldValue else {
                 return
             }
-            result = nil
-            errorMessage = nil
+            updateOutputState(for: .input) {
+                $0.result = nil
+                $0.errorMessage = nil
+            }
+            inputFormattedText = nil
             scheduleAutoTranslate()
         }
     }
@@ -35,9 +45,12 @@ final class AppModel: ObservableObject {
     @Published private(set) var service: TranslationService
     @Published private(set) var languages = LanguageCatalog.fallbackLanguages
     @Published private(set) var authState: AuthState = .checking
-    @Published private(set) var result: TranslationResult?
-    @Published private(set) var errorMessage: String?
-    @Published private(set) var isTranslating = false
+    @Published private var inputOutput = TranslationOutputState()
+    @Published private var selectionOutput = TranslationOutputState()
+    @Published private(set) var inputFormattedText: String?
+    @Published private(set) var selectionResultMaxLines: Int
+    @Published private(set) var mainInputMaxLines: Int
+    @Published private(set) var mainOutputMaxLines: Int
     @Published private(set) var accessibilityGranted = AccessibilityPermission.isTrusted
     @Published private(set) var shortcutOption: GlobalShortcutOption
     @Published private(set) var selectionTranslationEnabled: Bool
@@ -67,18 +80,27 @@ final class AppModel: ObservableObject {
         language(for: targetLanguageCode)?.name ?? targetLanguageCode
     }
 
-    var detectedSourceDisplayName: String? {
-        guard let code = result?.detectedSourceLanguageCode else {
+    func detectedSourceDisplayName(for origin: TranslationOrigin) -> String? {
+        guard let code = result(for: origin)?.detectedSourceLanguageCode else {
             return nil
         }
         return language(for: code)?.name ?? code
     }
 
     var currentDisplayedSourceText: String {
-        if lastOrigin == .selection, let lastRequest {
-            return lastRequest.text
-        }
-        return sourceText
+        selectionOutput.request?.text ?? ""
+    }
+
+    func result(for origin: TranslationOrigin) -> TranslationResult? {
+        outputState(for: origin).result
+    }
+
+    func errorMessage(for origin: TranslationOrigin) -> String? {
+        outputState(for: origin).errorMessage
+    }
+
+    func isTranslating(for origin: TranslationOrigin) -> Bool {
+        outputState(for: origin).isTranslating
     }
 
     var hasCompletedOnboarding: Bool {
@@ -106,6 +128,9 @@ final class AppModel: ObservableObject {
         self.settings = settings
         self.service = settings.service
         self.targetLanguageCode = settings.targetLanguageCode ?? "en"
+        self.selectionResultMaxLines = settings.selectionResultMaxLines
+        self.mainInputMaxLines = settings.mainInputMaxLines
+        self.mainOutputMaxLines = settings.mainOutputMaxLines
         self.shortcutOption = settings.shortcut
         self.selectionTranslationEnabled = settings.selectionTranslationEnabled
         self.selectionBlacklist = settings.selectionBlacklist
@@ -175,7 +200,8 @@ final class AppModel: ObservableObject {
 
     func handleLoginSucceeded(displayName: String?) {
         authState = .signedIn(displayName: displayName)
-        errorMessage = nil
+        updateOutputState(for: .input) { $0.errorMessage = nil }
+        updateOutputState(for: .selection) { $0.errorMessage = nil }
         if accessibilityGranted {
             settings.onboardingCompleted = true
             activeSheet = nil
@@ -254,21 +280,56 @@ final class AppModel: ObservableObject {
 
     func translateInput() {
         autoTranslateTask?.cancel()
-        translate(text: sourceText, origin: .input)
+        translate(
+            text: sourceText,
+            origin: .input,
+            formattedText: inputFormattedText
+        )
     }
 
-    func translateSelection(_ text: String) {
-        autoTranslateTask?.cancel()
-        translate(text: text, origin: .selection)
-    }
-
-    func retranslate() {
-        autoTranslateTask?.cancel()
-        guard let lastRequest else {
-            translateInput()
+    func updateInputFormattedText(_ formattedText: String?) {
+        guard inputFormattedText != formattedText else {
             return
         }
-        translate(text: lastRequest.text, origin: lastOrigin)
+        inputFormattedText = formattedText
+    }
+
+    func updateSelectionResultMaxLines(_ lines: Int) {
+        let clamped = AppSettings.clampedTextMaxLines(lines)
+        settings.selectionResultMaxLines = clamped
+        selectionResultMaxLines = clamped
+    }
+
+    func updateMainInputMaxLines(_ lines: Int) {
+        let clamped = AppSettings.clampedTextMaxLines(lines)
+        settings.mainInputMaxLines = clamped
+        mainInputMaxLines = clamped
+    }
+
+    func updateMainOutputMaxLines(_ lines: Int) {
+        let clamped = AppSettings.clampedTextMaxLines(lines)
+        settings.mainOutputMaxLines = clamped
+        mainOutputMaxLines = clamped
+    }
+
+    func translateSelection(_ text: String, formattedText: String? = nil) {
+        autoTranslateTask?.cancel()
+        translate(text: text, origin: .selection, formattedText: formattedText)
+    }
+
+    func retranslate(origin: TranslationOrigin) {
+        autoTranslateTask?.cancel()
+        guard let request = outputState(for: origin).request else {
+            if origin == .input {
+                translateInput()
+            }
+            return
+        }
+        translate(
+            text: request.text,
+            origin: origin,
+            formattedText: request.normalizedFormattedText
+        )
     }
 
     func cancelTranslation() {
@@ -276,26 +337,48 @@ final class AppModel: ObservableObject {
         autoTranslateTask = nil
         translationTask?.cancel()
         translationTask = nil
-        isTranslating = false
+        updateOutputState(for: lastOrigin) { $0.isTranslating = false }
     }
 
-    func copyResult() {
-        guard let result else {
+    func copyResult(for origin: TranslationOrigin) {
+        guard let result = result(for: origin) else {
             return
         }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(result.translatedText, forType: .string)
+        let plainText = result.isFormatted
+            ? MarkdownTextRenderer.plainText(from: result.translatedText)
+            : result.translatedText
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+
+        if result.isFormatted,
+           let attributed = MarkdownTextRenderer.attributedString(
+               from: result.translatedText,
+               fontSize: 13
+           ),
+           let rtf = try? attributed.data(
+               from: NSRange(location: 0, length: attributed.length),
+               documentAttributes: [.documentType: NSAttributedString.DocumentType.rtf]
+           ) {
+            pasteboard.declareTypes([.rtf, .string], owner: nil)
+            pasteboard.setData(rtf, forType: .rtf)
+            pasteboard.setString(plainText, forType: .string)
+        } else {
+            pasteboard.setString(plainText, forType: .string)
+        }
     }
 
-    func speakResult() {
-        guard let result else {
+    func speakResult(for origin: TranslationOrigin) {
+        guard let result = result(for: origin) else {
             return
         }
         if speechSynthesizer.isSpeaking {
             speechSynthesizer.stopSpeaking(at: .immediate)
             return
         }
-        let utterance = AVSpeechUtterance(string: result.translatedText)
+        let spokenText = result.isFormatted
+            ? MarkdownTextRenderer.plainText(from: result.translatedText)
+            : result.translatedText
+        let utterance = AVSpeechUtterance(string: spokenText)
         utterance.voice = AVSpeechSynthesisVoice(language: result.targetLanguageCode)
         speechSynthesizer.speak(utterance)
     }
@@ -371,21 +454,31 @@ final class AppModel: ObservableObject {
         settings.targetLanguageCode = newTarget
     }
 
-    private func translate(text: String, origin: TranslationOrigin, showsLoginPrompt: Bool = true) {
-        errorMessage = nil
+    private func translate(
+        text: String,
+        origin: TranslationOrigin,
+        formattedText: String?,
+        showsLoginPrompt: Bool = true
+    ) {
+        updateOutputState(for: origin) { $0.errorMessage = nil }
         resolveTargetLanguage(for: text)
 
         let request = TranslationRequest(
             text: text,
             sourceLanguageCode: sourceLanguageCode,
             targetLanguageCode: targetLanguageCode,
-            service: service
+            service: service,
+            formattedText: formattedText
         )
 
         do {
             try request.validate()
         } catch {
-            errorMessage = error.localizedDescription
+            updateOutputState(for: origin) {
+                $0.errorMessage = error.localizedDescription
+                $0.isTranslating = false
+                $0.result = nil
+            }
             return
         }
 
@@ -393,8 +486,11 @@ final class AppModel: ObservableObject {
             // 启动时的登录检查尚未完成：等检查结束再决定，
             // 避免检查期间误弹登录框、检查通过后又立刻关闭。
             translationTask?.cancel()
-            isTranslating = true
-            result = nil
+            updateOutputState(for: origin) {
+                $0.isTranslating = true
+                $0.result = nil
+                $0.request = request
+            }
             lastOrigin = origin
             lastRequest = request
             translationTask = Task { [weak self] in
@@ -402,7 +498,12 @@ final class AppModel: ObservableObject {
                 guard let self, !Task.isCancelled else {
                     return
                 }
-                self.translate(text: text, origin: origin, showsLoginPrompt: showsLoginPrompt)
+                self.translate(
+                    text: text,
+                    origin: origin,
+                    formattedText: formattedText,
+                    showsLoginPrompt: showsLoginPrompt
+                )
             }
             return
         }
@@ -411,13 +512,23 @@ final class AppModel: ObservableObject {
             if showsLoginPrompt {
                 activeSheet = .login
             }
-            errorMessage = TranslationAPIError.notAuthenticated.localizedDescription
+            updateOutputState(for: origin) {
+                $0.errorMessage = TranslationAPIError.notAuthenticated.localizedDescription
+                $0.isTranslating = false
+            }
             return
         }
 
+        if outputState(for: lastOrigin).isTranslating {
+            updateOutputState(for: lastOrigin) { $0.isTranslating = false }
+        }
         translationTask?.cancel()
-        isTranslating = true
-        result = nil
+        updateOutputState(for: origin) {
+            $0.isTranslating = true
+            $0.result = nil
+            $0.errorMessage = nil
+            $0.request = request
+        }
         lastOrigin = origin
         lastRequest = request
         settings.targetLanguageCode = targetLanguageCode
@@ -426,8 +537,11 @@ final class AppModel: ObservableObject {
             do {
                 let translated = try await api.translate(request)
                 try Task.checkCancellation()
-                result = translated
-                isTranslating = false
+                updateOutputState(for: origin) {
+                    $0.result = translated
+                    $0.isTranslating = false
+                    $0.errorMessage = nil
+                }
             } catch is CancellationError {
                 // 已被新的翻译请求取代，状态由新任务管理。
             } catch let error as TranslationAPIError {
@@ -438,15 +552,42 @@ final class AppModel: ObservableObject {
                     authState = .expired
                     activeSheet = .login
                 }
-                errorMessage = error.localizedDescription
-                isTranslating = false
+                updateOutputState(for: origin) {
+                    $0.errorMessage = error.localizedDescription
+                    $0.isTranslating = false
+                }
             } catch {
                 guard !Task.isCancelled else {
                     return
                 }
-                errorMessage = error.localizedDescription
-                isTranslating = false
+                updateOutputState(for: origin) {
+                    $0.errorMessage = error.localizedDescription
+                    $0.isTranslating = false
+                }
             }
+        }
+    }
+
+    private func outputState(for origin: TranslationOrigin) -> TranslationOutputState {
+        switch origin {
+        case .input:
+            inputOutput
+        case .selection:
+            selectionOutput
+        }
+    }
+
+    private func updateOutputState(
+        for origin: TranslationOrigin,
+        _ update: (inout TranslationOutputState) -> Void
+    ) {
+        var state = outputState(for: origin)
+        update(&state)
+        switch origin {
+        case .input:
+            inputOutput = state
+        case .selection:
+            selectionOutput = state
         }
     }
 
@@ -479,7 +620,12 @@ final class AppModel: ObservableObject {
             guard self.sourceText.trimmingCharacters(in: .whitespacesAndNewlines) == trimmed else {
                 return
             }
-            self.translate(text: self.sourceText, origin: .input, showsLoginPrompt: false)
+            self.translate(
+                text: self.sourceText,
+                origin: .input,
+                formattedText: self.inputFormattedText,
+                showsLoginPrompt: false
+            )
         }
     }
 
@@ -489,11 +635,26 @@ final class AppModel: ObservableObject {
         // 划词翻译上下文中应继续翻译划词内容，而不是主窗口输入框的
         // sourceText（那可能是更早的历史输入，会把面板的“原文”覆盖掉）。
         if lastOrigin == .selection, let lastRequest {
-            translate(text: lastRequest.text, origin: .selection, showsLoginPrompt: false)
+            translate(
+                text: lastRequest.text,
+                origin: .selection,
+                formattedText: lastRequest.normalizedFormattedText,
+                showsLoginPrompt: false
+            )
         } else if !sourceText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            translate(text: sourceText, origin: .input, showsLoginPrompt: false)
+            translate(
+                text: sourceText,
+                origin: .input,
+                formattedText: inputFormattedText,
+                showsLoginPrompt: false
+            )
         } else if let lastRequest {
-            translate(text: lastRequest.text, origin: lastOrigin, showsLoginPrompt: false)
+            translate(
+                text: lastRequest.text,
+                origin: lastOrigin,
+                formattedText: lastRequest.normalizedFormattedText,
+                showsLoginPrompt: false
+            )
         }
     }
 }

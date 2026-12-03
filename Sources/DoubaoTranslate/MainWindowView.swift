@@ -4,7 +4,7 @@ import DoubaoTranslateCore
 @MainActor
 struct MainWindowView: View {
     @EnvironmentObject private var model: AppModel
-    @FocusState private var sourceFocused: Bool
+    @State private var sourceFocused = false
     @AppStorage("pinMainWindowOnTop") private var pinOnTop = false
     @State private var hostingWindow: NSWindow?
 
@@ -74,8 +74,7 @@ struct MainWindowView: View {
                 Image(systemName: pinOnTop ? "pin.fill" : "pin")
                     .font(.system(size: 13, weight: .medium))
                     .rotationEffect(.degrees(45))
-                    .frame(width: 26, height: 26)
-                    .contentShape(Rectangle())
+                    .headerIconHover(size: 26)
             }
             .buttonStyle(.plain)
             .foregroundStyle(pinOnTop ? AnyShapeStyle(UITheme.accent) : AnyShapeStyle(.secondary))
@@ -83,8 +82,7 @@ struct MainWindowView: View {
             SettingsLink {
                 Image(systemName: "gearshape")
                     .font(.system(size: 13, weight: .medium))
-                    .frame(width: 26, height: 26)
-                    .contentShape(Rectangle())
+                    .headerIconHover(size: 26)
             }
             .buttonStyle(.plain)
             .foregroundStyle(.secondary)
@@ -114,19 +112,25 @@ struct MainWindowView: View {
             ZStack(alignment: .topLeading) {
                 if model.sourceText.isEmpty {
                     Text("输入或粘贴要翻译的文字")
-                        .font(.system(size: 14))
+                        .font(.system(size: TranslationTextLayout.inputFontSize))
                         .foregroundStyle(.tertiary)
-                        .padding(.horizontal, 5)
+                        .padding(.horizontal, 1)
                         .allowsHitTesting(false)
                 }
 
-                TextEditor(text: $model.sourceText)
-                    .font(.system(size: 14))
-                    .scrollContentBackground(.hidden)
-                    .scrollIndicators(.never)
-                    .focused($sourceFocused)
-                    .frame(minHeight: 80)
-                    .padding(0)
+                AutoHeightTextEditor(
+                    text: $model.sourceText,
+                    formattedText: Binding(
+                        get: { model.inputFormattedText },
+                        set: { model.updateInputFormattedText($0) }
+                    ),
+                    isFocused: $sourceFocused,
+                    fontSize: TranslationTextLayout.inputFontSize,
+                    maxVisibleHeight: TranslationTextLayout.inputMaxVisibleHeight(
+                        lines: model.mainInputMaxLines
+                    )
+                )
+                .frame(maxWidth: .infinity, minHeight: 38)
             }
             .padding(8)
             .background(Color(nsColor: .textBackgroundColor))
@@ -183,9 +187,18 @@ struct MainWindowView: View {
                     .foregroundStyle(.secondary)
             }
 
-            TranslationResultContent(model: model)
+            TranslationResultContent(
+                model: model,
+                resultTextMaxVisibleHeight: TranslationTextLayout.resultMaxVisibleHeight(
+                    lines: model.mainOutputMaxLines
+                )
+            )
                 .padding(12)
-                .frame(maxWidth: .infinity, minHeight: 98, alignment: .topLeading)
+                .frame(
+                    maxWidth: .infinity,
+                    minHeight: 38,
+                    alignment: .topLeading
+                )
                 .surface()
         }
     }

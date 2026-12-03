@@ -46,6 +46,33 @@ struct SettingsView: View {
                     .foregroundStyle(.secondary)
             }
 
+            Section("文本高度") {
+                TextHeightLimitRow(
+                    title: "划词译文框",
+                    lines: Binding(
+                        get: { model.selectionResultMaxLines },
+                        set: { model.updateSelectionResultMaxLines($0) }
+                    )
+                )
+                TextHeightLimitRow(
+                    title: "主窗口原文框",
+                    lines: Binding(
+                        get: { model.mainInputMaxLines },
+                        set: { model.updateMainInputMaxLines($0) }
+                    )
+                )
+                TextHeightLimitRow(
+                    title: "主窗口译文框",
+                    lines: Binding(
+                        get: { model.mainOutputMaxLines },
+                        set: { model.updateMainOutputMaxLines($0) }
+                    )
+                )
+                Text("默认 5 行；超过设定行数后，内容在框内滚动。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
             Section("划词黑名单") {
                 if model.selectionBlacklist.isEmpty {
                     Text("黑名单为空。加入黑名单的应用中，选中文字不会自动弹出翻译图标。")
@@ -97,7 +124,7 @@ struct SettingsView: View {
         }
         .formStyle(.grouped)
         .padding(12)
-        .frame(width: 520, height: 560)
+        .frame(width: 520, height: 640)
         .onAppear {
             model.refreshAccessibilityPermission()
         }
@@ -134,6 +161,27 @@ struct SettingsView: View {
             bundleID: bundle?.bundleIdentifier ?? fallbackName,
             name: name
         )
+    }
+}
+
+private struct TextHeightLimitRow: View {
+    let title: String
+    @Binding var lines: Int
+
+    var body: some View {
+        LabeledContent(title) {
+            HStack(spacing: 8) {
+                Text("\(lines) 行")
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                Stepper(
+                    "",
+                    value: $lines,
+                    in: AppSettings.textMaxLinesRange
+                )
+                .labelsHidden()
+            }
+        }
     }
 }
 

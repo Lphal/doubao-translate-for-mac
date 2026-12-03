@@ -4,17 +4,18 @@ import DoubaoTranslateCore
 
 struct TranslationResultContent: View {
     @ObservedObject var model: AppModel
+    var origin: TranslationOrigin = .input
     /// 译文最大可见高度；超过后出现滚动条。nil 表示不限制（铺满外框）。
     var resultTextMaxVisibleHeight: CGFloat? = nil
     @State private var copied = false
 
     var body: some View {
         Group {
-            if model.isTranslating {
+            if model.isTranslating(for: origin) {
                 loadingState
-            } else if let result = model.result {
+            } else if let result = model.result(for: origin) {
                 successState(result)
-            } else if model.errorMessage != nil {
+            } else if model.errorMessage(for: origin) != nil {
                 errorState
             } else {
                 emptyState
@@ -37,12 +38,13 @@ struct TranslationResultContent: View {
         VStack(alignment: .leading, spacing: 10) {
             SelectableText(
                 text: result.translatedText,
-                fontSize: 15,
+                fontSize: TranslationTextLayout.resultFontSize,
+                isMarkdown: result.isFormatted,
                 maxVisibleHeight: resultTextMaxVisibleHeight
             )
-            .frame(maxWidth: .infinity, minHeight: 38, maxHeight: 160, alignment: .leading)
+            .frame(maxWidth: .infinity, minHeight: 38, alignment: .leading)
 
-            if let detectedSource = model.detectedSourceDisplayName {
+            if let detectedSource = model.detectedSourceDisplayName(for: origin) {
                 Text("检测到 \(detectedSource)")
                     .font(.system(size: 10))
                     .foregroundStyle(.tertiary)
@@ -50,7 +52,7 @@ struct TranslationResultContent: View {
 
             HStack(spacing: 6) {
                 IconActionButton(systemImage: copied ? "checkmark" : "doc.on.doc", help: "复制译文") {
-                    model.copyResult()
+                    model.copyResult(for: origin)
                     copied = true
                     Task {
                         try? await Task.sleep(for: .seconds(1.2))
@@ -58,10 +60,10 @@ struct TranslationResultContent: View {
                     }
                 }
                 IconActionButton(systemImage: "speaker.wave.2", help: "朗读译文") {
-                    model.speakResult()
+                    model.speakResult(for: origin)
                 }
                 IconActionButton(systemImage: "arrow.clockwise", help: "重新翻译") {
-                    model.retranslate()
+                    model.retranslate(origin: origin)
                 }
                 Spacer()
             }
@@ -71,10 +73,12 @@ struct TranslationResultContent: View {
 
     private var errorState: some View {
         VStack(alignment: .leading, spacing: 10) {
-            if let message = model.errorMessage {
+            if let message = model.errorMessage(for: origin) {
                 ErrorBanner(
                     message: message,
-                    retry: model.authState.isSignedIn ? { model.retranslate() } : nil
+                    retry: model.authState.isSignedIn
+                        ? { model.retranslate(origin: origin) }
+                        : nil
                 )
             }
             if !model.authState.isSignedIn {

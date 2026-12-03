@@ -50,3 +50,46 @@ func translationServicesUsePluginEngineCodes() {
     #expect(TranslationService.microsoft.serviceCode == "3")
     #expect(Set(TranslationService.allCases.map(\.serviceCode)).count == 3)
 }
+
+@Test
+func formattedRequestPreservesMarkdownForTranslation() {
+    let request = TranslationRequest(
+        text: "Title\nOpening paragraph.",
+        sourceLanguageCode: nil,
+        targetLanguageCode: "zh",
+        service: .doubao,
+        formattedText: "# Title\n\nOpening paragraph."
+    )
+    #expect(request.normalizedFormattedText == "# Title\n\nOpening paragraph.")
+    #expect(request.apiText == "# Title\n\nOpening paragraph.")
+
+    let plainRequest = TranslationRequest(
+        text: "Plain text",
+        sourceLanguageCode: nil,
+        targetLanguageCode: "zh",
+        service: .doubao
+    )
+    #expect(plainRequest.normalizedFormattedText == nil)
+    #expect(plainRequest.apiText == "Plain text")
+}
+
+@Test
+func formattedStreamResultKeepsFormattingFlag() throws {
+    let body = """
+    data: {"data":{"items":[{"index":0,"res":"## 标题\\n\\n正文","detect_lang":"en"}]}}
+    """
+    let request = TranslationRequest(
+        text: "Title\nBody",
+        sourceLanguageCode: nil,
+        targetLanguageCode: "zh",
+        service: .doubao,
+        formattedText: "## Title\n\nBody"
+    )
+    let result = try ArticleStreamTranslationParser.parse(
+        body: body,
+        logID: nil,
+        request: request
+    )
+    #expect(result.isFormatted)
+    #expect(result.translatedText == "## 标题\n\n正文")
+}

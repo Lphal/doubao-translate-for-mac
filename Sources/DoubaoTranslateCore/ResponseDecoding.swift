@@ -44,7 +44,8 @@ public enum APIResponseDecoder {
             detectedSourceLanguageCode: detectedCode,
             targetLanguageCode: request.targetLanguageCode,
             service: request.service,
-            logID: logID
+            logID: logID,
+            isFormatted: request.normalizedFormattedText != nil
         )
     }
 

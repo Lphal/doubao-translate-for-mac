@@ -32,3 +32,25 @@ func selectionBlacklistRoundTrips() {
     settings.selectionBlacklist = apps
     #expect(AppSettings(defaults: defaults).selectionBlacklist == apps)
 }
+
+@Test
+func textHeightSettingsDefaultToFiveLines() {
+    let settings = AppSettings(defaults: makeDefaults())
+    #expect(settings.selectionResultMaxLines == 5)
+    #expect(settings.mainInputMaxLines == 5)
+    #expect(settings.mainOutputMaxLines == 5)
+}
+
+@Test
+func textHeightSettingsPersistAndClamp() {
+    let defaults = makeDefaults()
+    let settings = AppSettings(defaults: defaults)
+    settings.selectionResultMaxLines = 8
+    settings.mainInputMaxLines = 21
+    settings.mainOutputMaxLines = 1
+
+    let restored = AppSettings(defaults: defaults)
+    #expect(restored.selectionResultMaxLines == 8)
+    #expect(restored.mainInputMaxLines == 20)
+    #expect(restored.mainOutputMaxLines == 2)
+}

@@ -119,7 +119,7 @@ final class TranslationAPI: ObservableObject {
 
     private func translateUsingArticleStream(_ request: TranslationRequest) async throws -> TranslationResult {
         let body: [String: Any] = [
-            "raw_text": [request.normalizedText],
+            "raw_text": [request.apiText],
             "target_lang": request.targetLanguageCode,
             "translate_service": request.service.serviceCode,
             "scene": 0

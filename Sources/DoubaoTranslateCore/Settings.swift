@@ -34,6 +34,13 @@ public struct BlacklistedApp: Codable, Equatable, Identifiable, Hashable, Sendab
 }
 
 public final class AppSettings: @unchecked Sendable {
+    public static let textMaxLinesRange = 2...20
+    public static let defaultTextMaxLines = 5
+
+    public static func clampedTextMaxLines(_ value: Int) -> Int {
+        min(max(value, textMaxLinesRange.lowerBound), textMaxLinesRange.upperBound)
+    }
+
     private enum Key {
         static let targetLanguage = "targetLanguageCode"
         static let service = "translationService"
@@ -41,6 +48,9 @@ public final class AppSettings: @unchecked Sendable {
         static let onboardingCompleted = "onboardingCompleted"
         static let selectionTranslationEnabled = "selectionTranslationEnabled"
         static let selectionBlacklist = "selectionBlacklist"
+        static let selectionResultMaxLines = "selectionResultMaxLines"
+        static let mainInputMaxLines = "mainInputMaxLines"
+        static let mainOutputMaxLines = "mainOutputMaxLines"
     }
 
     private let defaults: UserDefaults
@@ -114,5 +124,27 @@ public final class AppSettings: @unchecked Sendable {
         set {
             defaults.set(try? JSONEncoder().encode(newValue), forKey: Key.selectionBlacklist)
         }
+    }
+
+    public var selectionResultMaxLines: Int {
+        get { maxLines(forKey: Key.selectionResultMaxLines) }
+        set { defaults.set(Self.clampedTextMaxLines(newValue), forKey: Key.selectionResultMaxLines) }
+    }
+
+    public var mainInputMaxLines: Int {
+        get { maxLines(forKey: Key.mainInputMaxLines) }
+        set { defaults.set(Self.clampedTextMaxLines(newValue), forKey: Key.mainInputMaxLines) }
+    }
+
+    public var mainOutputMaxLines: Int {
+        get { maxLines(forKey: Key.mainOutputMaxLines) }
+        set { defaults.set(Self.clampedTextMaxLines(newValue), forKey: Key.mainOutputMaxLines) }
+    }
+
+    private func maxLines(forKey key: String) -> Int {
+        guard defaults.object(forKey: key) != nil else {
+            return Self.defaultTextMaxLines
+        }
+        return Self.clampedTextMaxLines(defaults.integer(forKey: key))
     }
 }

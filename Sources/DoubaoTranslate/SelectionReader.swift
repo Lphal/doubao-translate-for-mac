@@ -5,10 +5,14 @@ import Carbon
 struct SelectionCapture: Equatable {
     let text: String
     let anchor: NSRect
+    var formattedText: String? = nil
 }
 
 enum SelectionReader {
-    static func capture(preferredAnchor: NSPoint? = nil) -> SelectionCapture? {
+    static func capture(
+        preferredAnchor: NSPoint? = nil,
+        includeFormatting: Bool = false
+    ) -> SelectionCapture? {
         guard AccessibilityPermission.isTrusted, !IsSecureEventInputEnabled() else {
             return nil
         }
@@ -41,9 +45,20 @@ enum SelectionReader {
             return nil
         }
 
+        let formattedText = includeFormatting
+            ? selectedRangeValue(for: element)
+                .flatMap { attributedSelection(for: element, range: $0) }
+                .flatMap {
+                    SelectionRichText.markdown(from: $0, matching: text)
+                }
+            : nil
         let anchor = selectionBounds(for: element).map(convertAXRectToAppKit) ??
             mouseAnchor(preferredAnchor: preferredAnchor)
-        return SelectionCapture(text: text, anchor: anchor)
+        return SelectionCapture(
+            text: text,
+            anchor: anchor,
+            formattedText: formattedText
+        )
     }
 
     /// 带兜底的划词读取：先走辅助功能接口；浏览器 / Electron 编辑器拿不到选中文本时，
@@ -86,6 +101,48 @@ enum SelectionReader {
             return nil
         }
         return await captureViaCopyCommand(preferredAnchor: preferredAnchor)
+    }
+
+    /// 浮泡出现后、真正发起翻译前再补一次富文本读取。
+    /// 浏览器通常可通过辅助功能返回带样式的选区；仍拿不到时，
+    /// 对支持的应用使用会恢复剪贴板的 ⌘C 兜底。
+    @MainActor
+    static func enrichFormatting(_ capture: SelectionCapture) async -> SelectionCapture {
+        if capture.formattedText != nil {
+            return capture
+        }
+
+        if let refreshed = SelectionReader.capture(
+            preferredAnchor: capture.anchor.origin,
+            includeFormatting: true
+        ),
+           SelectionRichText.matchesSelection(refreshed.text, capture.text),
+           refreshed.formattedText != nil {
+            return SelectionCapture(
+                text: capture.text,
+                anchor: capture.anchor,
+                formattedText: refreshed.formattedText
+            )
+        }
+
+        guard
+            let application = NSWorkspace.shared.frontmostApplication,
+            let bundleID = application.bundleIdentifier,
+            fallbackBundleIDs.contains(bundleID)
+        else {
+            return capture
+        }
+
+        guard let copied = await captureViaCopyCommand(preferredAnchor: capture.anchor.origin),
+              SelectionRichText.matchesSelection(copied.text, capture.text)
+        else {
+            return capture
+        }
+        return SelectionCapture(
+            text: capture.text,
+            anchor: capture.anchor,
+            formattedText: copied.formattedText
+        )
     }
 
     /// 需要兜底的应用（其余应用避免动用户剪贴板）。
@@ -142,10 +199,12 @@ enum SelectionReader {
         keyUp.post(tap: .cghidEventTap)
 
         var copiedText: String?
+        var copiedAttributedText: NSAttributedString?
         for _ in 0..<12 {
             try? await Task.sleep(for: .milliseconds(25))
             if pasteboard.changeCount != previousChangeCount {
                 copiedText = pasteboard.string(forType: .string)
+                copiedAttributedText = SelectionRichText.attributedString(from: pasteboard)
                 break
             }
         }
@@ -164,13 +223,17 @@ enum SelectionReader {
         guard !text.isEmpty, text.count <= 10_000 else {
             return nil
         }
+        let formattedText = copiedAttributedText.flatMap {
+            SelectionRichText.markdown(from: $0, matching: text)
+        }
         return SelectionCapture(
             text: text,
-            anchor: mouseAnchor(preferredAnchor: preferredAnchor)
+            anchor: mouseAnchor(preferredAnchor: preferredAnchor),
+            formattedText: formattedText
         )
     }
 
-    static func clipboardText() -> String? {
+    static func clipboardCapture() -> SelectionCapture? {
         guard let value = NSPasteboard.general.string(forType: .string) else {
             return nil
         }
@@ -178,7 +241,15 @@ enum SelectionReader {
         guard !text.isEmpty, text.count <= 10_000 else {
             return nil
         }
-        return text
+        let formattedText = SelectionRichText.attributedString(from: .general).flatMap {
+            SelectionRichText.markdown(from: $0, matching: text)
+        }
+        let anchor = NSRect(origin: NSEvent.mouseLocation, size: .zero)
+        return SelectionCapture(
+            text: text,
+            anchor: anchor,
+            formattedText: formattedText
+        )
     }
 
     private static func copyAttribute(_ element: AXUIElement, _ attribute: String) -> CFTypeRef? {
@@ -196,19 +267,7 @@ enum SelectionReader {
     }
 
     private static func selectionBounds(for element: AXUIElement) -> CGRect? {
-        guard
-            let rangeValue = copyAttribute(element, kAXSelectedTextRangeAttribute),
-            CFGetTypeID(rangeValue) == AXValueGetTypeID()
-        else {
-            return nil
-        }
-
-        var range = CFRange()
-        guard AXValueGetValue(rangeValue as! AXValue, .cfRange, &range) else {
-            return nil
-        }
-        var mutableRange = range
-        guard let rangeAXValue = AXValueCreate(.cfRange, &mutableRange) else {
+        guard let rangeValue = selectedRangeValue(for: element) else {
             return nil
         }
 
@@ -217,7 +276,7 @@ enum SelectionReader {
             AXUIElementCopyParameterizedAttributeValue(
                 element,
                 kAXBoundsForRangeParameterizedAttribute as CFString,
-                rangeAXValue,
+                rangeValue,
                 &boundsValue
             ) == .success,
             let boundsValue,
@@ -247,4 +306,68 @@ enum SelectionReader {
         let point = preferredAnchor ?? NSEvent.mouseLocation
         return NSRect(x: point.x, y: point.y, width: 1, height: 1)
     }
+
+    private static func selectedRangeValue(for element: AXUIElement) -> AXValue? {
+        guard
+            let rangeValue = copyAttribute(element, kAXSelectedTextRangeAttribute),
+            CFGetTypeID(rangeValue) == AXValueGetTypeID()
+        else {
+            return nil
+        }
+
+        var range = CFRange()
+        guard AXValueGetValue(rangeValue as! AXValue, .cfRange, &range) else {
+            return nil
+        }
+        return AXValueCreate(.cfRange, &range)
+    }
+
+    private static func attributedSelection(
+        for element: AXUIElement,
+        range: AXValue
+    ) -> NSAttributedString? {
+        if let value = parameterizedAttributeValue(
+            for: element,
+            attribute: kAXRTFForRangeParameterizedAttribute,
+            range: range
+        ) {
+            if let data = value as? Data,
+               let attributed = SelectionRichText.attributedString(fromRTF: data) {
+                return attributed
+            }
+            if let string = value as? String,
+               let attributed = SelectionRichText.attributedString(
+                   fromRTF: Data(string.utf8)
+               ) {
+                return attributed
+            }
+        }
+
+        if let value = parameterizedAttributeValue(
+            for: element,
+            attribute: kAXAttributedStringForRangeParameterizedAttribute,
+            range: range
+        ) {
+            return value as? NSAttributedString
+        }
+        return nil
+    }
+
+    private static func parameterizedAttributeValue(
+        for element: AXUIElement,
+        attribute: String,
+        range: AXValue
+    ) -> CFTypeRef? {
+        var value: CFTypeRef?
+        guard AXUIElementCopyParameterizedAttributeValue(
+            element,
+            attribute as CFString,
+            range,
+            &value
+        ) == .success else {
+            return nil
+        }
+        return value
+    }
+
 }

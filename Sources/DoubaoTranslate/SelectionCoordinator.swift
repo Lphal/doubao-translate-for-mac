@@ -107,11 +107,9 @@ final class SelectionCoordinator {
     }
 
     func translateClipboard() {
-        guard let text = SelectionReader.clipboardText() else {
+        guard let capture = SelectionReader.clipboardCapture() else {
             return
         }
-        let anchor = NSRect(origin: NSEvent.mouseLocation, size: .zero)
-        let capture = SelectionCapture(text: text, anchor: anchor)
         translate(capture: capture, showResultImmediately: true)
     }
 
@@ -193,9 +191,24 @@ final class SelectionCoordinator {
             return
         }
 
-        model.translateSelection(capture.text)
-        if showResultImmediately {
-            panels.showResult(relativeTo: capture.anchor, model: model)
+        Task { [weak self, weak model] in
+            guard let self, let model, !Task.isCancelled else {
+                return
+            }
+            let enrichedCapture = await SelectionReader.enrichFormatting(capture)
+            guard !Task.isCancelled else {
+                return
+            }
+            model.translateSelection(
+                enrichedCapture.text,
+                formattedText: enrichedCapture.formattedText
+            )
+            if showResultImmediately {
+                self.panels.showResult(
+                    relativeTo: enrichedCapture.anchor,
+                    model: model
+                )
+            }
         }
     }
 }

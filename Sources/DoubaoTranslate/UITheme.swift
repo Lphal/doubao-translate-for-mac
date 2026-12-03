@@ -161,6 +161,35 @@ struct IconActionButton: View {
     }
 }
 
+private struct HeaderIconHoverModifier: ViewModifier {
+    let size: CGFloat
+    @State private var isHovering = false
+
+    func body(content: Content) -> some View {
+        content
+            .frame(width: size, height: size)
+            .contentShape(Rectangle())
+            .background {
+                Circle()
+                    .fill(
+                        isHovering
+                            ? Color.primary.opacity(0.075)
+                            : Color.clear
+                    )
+            }
+            .onHover { hovering in
+                isHovering = hovering
+            }
+            .animation(.easeOut(duration: 0.12), value: isHovering)
+    }
+}
+
+extension View {
+    func headerIconHover(size: CGFloat) -> some View {
+        modifier(HeaderIconHoverModifier(size: size))
+    }
+}
+
 struct ErrorBanner: View {
     let message: String
     var retry: (() -> Void)?
