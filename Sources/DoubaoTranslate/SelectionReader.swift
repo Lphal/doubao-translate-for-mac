@@ -1,4 +1,5 @@
 import AppKit
+import os
 import ApplicationServices
 import Carbon
 
@@ -60,8 +61,8 @@ enum SelectionReader {
                     SelectionRichText.markdown(from: $0, matching: text)
                 }
             : nil
-        let anchor = selectionBounds(for: element).map(convertAXRectToAppKit) ??
-            mouseAnchor(preferredAnchor: preferredAnchor)
+        let anchor = preferredAnchor.map { NSRect(origin: $0, size: .zero) } ??
+            selectionBounds(for: element).map(convertAXRectToAppKit) ?? mouseAnchor(preferredAnchor: nil)
         return SelectionCapture(
             text: text,
             anchor: anchor,
@@ -75,7 +76,8 @@ enum SelectionReader {
     @MainActor
     static func captureWithFallback(
         preferredAnchor: NSPoint? = nil,
-        allowCopyFallback: Bool = true
+        allowCopyFallback: Bool = true,
+        includeFormatting: Bool = false
     ) async -> SelectionCapture? {
         if let capture = capture(preferredAnchor: preferredAnchor) {
             return capture
@@ -115,7 +117,7 @@ enum SelectionReader {
         guard allowCopyFallback else {
             return nil
         }
-        return await captureViaCopyCommand(preferredAnchor: preferredAnchor)
+        return await captureViaCopyCommand(preferredAnchor: preferredAnchor, includeFormatting: includeFormatting)
     }
 
     /// 浮泡出现后、真正发起翻译前再补一次富文本读取。
@@ -187,7 +189,7 @@ enum SelectionReader {
 
     /// 兜底：模拟 ⌘C，从剪贴板读取选中文本；无论成功与否都尽量恢复原剪贴板内容。
     @MainActor
-    private static func captureViaCopyCommand(preferredAnchor: NSPoint?) async -> SelectionCapture? {
+    private static func captureViaCopyCommand(preferredAnchor: NSPoint?, includeFormatting: Bool = true) async -> SelectionCapture? {
         guard !isCopyFallbackActive else {
             return nil
         }
@@ -232,7 +234,9 @@ enum SelectionReader {
             if pasteboard.changeCount != previousChangeCount {
                 copiedChangeCount = pasteboard.changeCount
                 copiedText = pasteboard.string(forType: .string)
-                copiedAttributedText = SelectionRichText.attributedString(from: pasteboard)
+                if includeFormatting {
+                    copiedAttributedText = SelectionRichText.attributedString(from: pasteboard)
+                }
                 break
             }
         }
@@ -260,7 +264,7 @@ enum SelectionReader {
         )
     }
 
-    static func clipboardCapture() -> SelectionCapture? {
+    static func clipboardCapture(includeFormatting: Bool = true) -> SelectionCapture? {
         guard let value = NSPasteboard.general.string(forType: .string) else {
             return nil
         }
@@ -268,9 +272,9 @@ enum SelectionReader {
         guard !text.isEmpty, text.count <= 10_000 else {
             return nil
         }
-        let formattedText = SelectionRichText.attributedString(from: .general).flatMap {
+        let formattedText = includeFormatting ? SelectionRichText.attributedString(from: .general).flatMap {
             SelectionRichText.markdown(from: $0, matching: text)
-        }
+        } : nil
         let anchor = NSRect(origin: NSEvent.mouseLocation, size: .zero)
         return SelectionCapture(
             text: text,
@@ -440,6 +444,9 @@ private struct PasteboardSnapshot {
             }
             return item
         }
-        pasteboard.writeObjects(restoredItems)
+        if !pasteboard.writeObjects(restoredItems) {
+            Logger(subsystem: Bundle.main.bundleIdentifier ?? "DoubaoTranslate", category: "Selection")
+                .error("恢复剪贴板失败")
+        }
     }
 }

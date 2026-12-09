@@ -1,6 +1,7 @@
 import AppKit
 import Combine
 import DoubaoTranslateCore
+import os
 
 @MainActor
 final class SelectionCoordinator {
@@ -11,6 +12,8 @@ final class SelectionCoordinator {
     private var lastMouseDownPoint: NSPoint?
     private var pendingCaptureTask: Task<Void, Never>?
     private var authWaitTask: Task<Void, Never>?
+    private var formattingTask: Task<Void, Never>?
+    private let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "DoubaoTranslate", category: "Selection")
     private var lastCapture: SelectionCapture?
     private let panels: SelectionPanels
 
@@ -80,6 +83,7 @@ final class SelectionCoordinator {
     func stop() {
         pendingCaptureTask?.cancel()
         authWaitTask?.cancel()
+        formattingTask?.cancel()
         if let globalMouseMonitor {
             NSEvent.removeMonitor(globalMouseMonitor)
         }
@@ -107,7 +111,7 @@ final class SelectionCoordinator {
     }
 
     func translateClipboard() {
-        guard let capture = SelectionReader.clipboardCapture() else {
+        guard let capture = SelectionReader.clipboardCapture(includeFormatting: model?.richTextEnabled == true) else {
             return
         }
         translate(capture: capture, showResultImmediately: true)
@@ -115,6 +119,12 @@ final class SelectionCoordinator {
 
     func hidePanels() {
         pendingCaptureTask?.cancel()
+        if formattingTask != nil {
+            model?.cancelSelectionPreparation()
+        }
+        formattingTask?.cancel()
+        formattingTask = nil
+        authWaitTask?.cancel()
         panels.hideAll()
         lastCapture = nil
     }
@@ -128,32 +138,34 @@ final class SelectionCoordinator {
             panels.hideAll()
         }
 
-        guard isAutoSelectionEnabled else {
+        pendingCaptureTask?.cancel()
+        let isSelectionGesture = clickCount >= 2 || (lastMouseDownPoint.map {
+            hypot($0.x - mouseLocation.x, $0.y - mouseLocation.y) >= 3
+        } ?? false)
+        guard isSelectionGesture, isAutoSelectionEnabled else {
             panels.hideBubble()
+            lastCapture = nil
             return
         }
 
-        pendingCaptureTask?.cancel()
         pendingCaptureTask = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(220))
+            try? await Task.sleep(for: .milliseconds(100))
             guard let self, !Task.isCancelled else {
                 return
             }
-            // 只有拖选或双击才允许 ⌘C 兜底，纯单击不是选择手势。
-            let isSelectionGesture = clickCount >= 2 ||
-                (self.lastMouseDownPoint.map {
-                    hypot($0.x - mouseLocation.x, $0.y - mouseLocation.y) >= 3
-                } ?? false)
+            let started = ContinuousClock.now
             guard
                 let capture = await SelectionReader.captureWithFallback(
-                    preferredAnchor: mouseLocation,
-                    allowCopyFallback: isSelectionGesture
+                    preferredAnchor: mouseLocation
                 )
             else {
+                guard !Task.isCancelled else { return }
                 self.lastCapture = nil
                 self.panels.hideBubble()
                 return
             }
+            guard !Task.isCancelled else { return }
+            self.logger.info("选区读取耗时 \(String(describing: started.duration(to: .now)), privacy: .public)")
             if capture == self.lastCapture, self.panels.isBubbleVisible {
                 return
             }
@@ -167,6 +179,8 @@ final class SelectionCoordinator {
             return
         }
         panels.hideBubble()
+        formattingTask?.cancel()
+        authWaitTask?.cancel()
 
         if model.authState == .checking {
             // 启动时的登录检查尚未完成：等检查结束再决定，避免误弹登录框。
@@ -195,20 +209,24 @@ final class SelectionCoordinator {
         // 富文本补全可能涉及浏览器辅助功能或剪贴板兜底，先让结果窗口出现，
         // 避免这段准备时间被误认为快捷键没有响应。
         if showResultImmediately {
+            model.prepareSelectionTranslation(capture.text)
             panels.showResult(
                 relativeTo: capture.anchor,
                 model: model
             )
         }
 
-        Task { [weak model] in
+        formattingTask = Task { [weak self, weak model] in
             guard let model, !Task.isCancelled else {
                 return
             }
-            let enrichedCapture = await SelectionReader.enrichFormatting(capture)
+            let started = ContinuousClock.now
+            let enrichedCapture = model.richTextEnabled ? await SelectionReader.enrichFormatting(capture) : capture
             guard !Task.isCancelled else {
                 return
             }
+            self?.logger.info("富文本准备耗时 \(String(describing: started.duration(to: .now)), privacy: .public)")
+            self?.formattingTask = nil
             model.translateSelection(
                 enrichedCapture.text,
                 formattedText: enrichedCapture.formattedText

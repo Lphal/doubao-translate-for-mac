@@ -10,6 +10,17 @@ private func makeDefaults() -> UserDefaults {
 }
 
 @Test
+func richTextDefaultsOffAndPersists() {
+    let defaults = makeDefaults()
+    let settings = AppSettings(defaults: defaults)
+    #expect(!settings.richTextEnabled)
+    settings.richTextEnabled = true
+    #expect(AppSettings(defaults: defaults).richTextEnabled)
+    settings.richTextEnabled = false
+    #expect(!AppSettings(defaults: defaults).richTextEnabled)
+}
+
+@Test
 func selectionTranslationDefaultsToEnabled() {
     let settings = AppSettings(defaults: makeDefaults())
     #expect(settings.selectionTranslationEnabled)

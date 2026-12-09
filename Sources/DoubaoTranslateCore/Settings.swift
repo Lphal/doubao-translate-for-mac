@@ -47,6 +47,7 @@ public final class AppSettings: @unchecked Sendable {
         static let shortcut = "globalShortcut"
         static let onboardingCompleted = "onboardingCompleted"
         static let selectionTranslationEnabled = "selectionTranslationEnabled"
+        static let richTextEnabled = "richTextEnabled"
         static let selectionBlacklist = "selectionBlacklist"
         static let selectionResultMaxLines = "selectionResultMaxLines"
         static let mainInputMaxLines = "mainInputMaxLines"
@@ -97,6 +98,11 @@ public final class AppSettings: @unchecked Sendable {
     public var onboardingCompleted: Bool {
         get { defaults.bool(forKey: Key.onboardingCompleted) }
         set { defaults.set(newValue, forKey: Key.onboardingCompleted) }
+    }
+
+    public var richTextEnabled: Bool {
+        get { defaults.bool(forKey: Key.richTextEnabled) }
+        set { defaults.set(newValue, forKey: Key.richTextEnabled) }
     }
 
     /// 划词总开关，默认开启。

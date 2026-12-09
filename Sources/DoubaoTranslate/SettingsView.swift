@@ -111,6 +111,10 @@ struct SettingsView: View {
             }
 
             Section("翻译") {
+                Toggle("保留富文本格式", isOn: Binding(
+                    get: { model.richTextEnabled },
+                    set: { model.setRichTextEnabled($0) }
+                ))
                 LabeledContent("当前服务", value: model.service.displayName)
                 LabeledContent("目标语言", value: model.targetDisplayName)
             }

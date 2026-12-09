@@ -3,6 +3,7 @@ import AVFoundation
 import Combine
 import Foundation
 import DoubaoTranslateCore
+import os
 
 enum AppSheet: String, Identifiable {
     case onboarding
@@ -54,6 +55,7 @@ final class AppModel: ObservableObject {
     @Published private(set) var accessibilityGranted = AccessibilityPermission.isTrusted
     @Published private(set) var shortcutOption: GlobalShortcutOption
     @Published private(set) var selectionTranslationEnabled: Bool
+    @Published private(set) var richTextEnabled: Bool
     @Published private(set) var selectionBlacklist: [BlacklistedApp]
     @Published var activeSheet: AppSheet?
 
@@ -134,6 +136,7 @@ final class AppModel: ObservableObject {
         self.mainOutputMaxLines = settings.mainOutputMaxLines
         self.shortcutOption = settings.shortcut
         self.selectionTranslationEnabled = settings.selectionTranslationEnabled
+        self.richTextEnabled = settings.richTextEnabled
         self.selectionBlacklist = settings.selectionBlacklist
     }
 
@@ -288,6 +291,11 @@ final class AppModel: ObservableObject {
         )
     }
 
+    func setRichTextEnabled(_ enabled: Bool) {
+        richTextEnabled = enabled
+        settings.richTextEnabled = enabled
+    }
+
     func updateInputFormattedText(_ formattedText: String?) {
         guard inputFormattedText != formattedText else {
             return
@@ -316,6 +324,20 @@ final class AppModel: ObservableObject {
     func translateSelection(_ text: String, formattedText: String? = nil) {
         autoTranslateTask?.cancel()
         translate(text: text, origin: .selection, formattedText: formattedText)
+    }
+
+    func prepareSelectionTranslation(_ text: String) {
+        cancelTranslation()
+        selectionOutput = TranslationOutputState(
+            result: nil, errorMessage: nil, isTranslating: true,
+            request: TranslationRequest(text: text, sourceLanguageCode: sourceLanguageCode,
+                                        targetLanguageCode: targetLanguageCode, service: service)
+        )
+        lastOrigin = .selection
+    }
+
+    func cancelSelectionPreparation() {
+        selectionOutput.isTranslating = false
     }
 
     func retranslate(origin: TranslationOrigin) {
@@ -469,7 +491,7 @@ final class AppModel: ObservableObject {
             sourceLanguageCode: sourceLanguageCode,
             targetLanguageCode: targetLanguageCode,
             service: service,
-            formattedText: formattedText
+            formattedText: richTextEnabled ? formattedText : nil
         )
 
         do {
@@ -535,9 +557,14 @@ final class AppModel: ObservableObject {
         settings.targetLanguageCode = targetLanguageCode
 
         translationTask = Task {
+            let started = ContinuousClock.now
             do {
                 let translated = try await translateWithTimeout(request)
                 try Task.checkCancellation()
+                if origin == .selection {
+                    Logger(subsystem: Bundle.main.bundleIdentifier ?? "DoubaoTranslate", category: "Selection")
+                        .info("翻译请求耗时 \(String(describing: started.duration(to: .now)), privacy: .public)")
+                }
                 updateOutputState(for: origin) {
                     $0.result = translated
                     $0.isTranslating = false
