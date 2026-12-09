@@ -120,7 +120,9 @@ struct SettingsView: View {
             }
 
             Section("关于") {
-                LabeledContent("版本", value: appVersion)
+                if let appVersion {
+                    LabeledContent("版本", value: appVersion)
+                }
                 Text("豆包翻译是非官方客户端，仅用于个人本机翻译。选中文字后才会发送到豆包服务，应用不保存原文或译文历史。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -141,8 +143,8 @@ struct SettingsView: View {
         model.accountStatusLabel
     }
 
-    private var appVersion: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0.0"
+    private var appVersion: String? {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
     }
 
     private func presentBlacklistAppPicker() {
