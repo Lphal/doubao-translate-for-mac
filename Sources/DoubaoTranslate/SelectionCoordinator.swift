@@ -1,4 +1,5 @@
 import AppKit
+import Carbon
 import Combine
 import DoubaoTranslateCore
 import os
@@ -17,6 +18,7 @@ final class SelectionCoordinator {
     private var formattingTask: Task<Void, Never>?
     private let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "DoubaoTranslate", category: "Selection")
     private var lastCapture: SelectionCapture?
+    private var lastCaptureProcessID: pid_t?
     private let panels: SelectionPanels
 
     init(panels: SelectionPanels) {
@@ -59,7 +61,13 @@ final class SelectionCoordinator {
         // 避免纯单击误触（VS Code 空选区按 ⌘C 会复制光标所在行）。
         globalMouseDownMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown]) { [weak self] _ in
             Task { @MainActor in
-                self?.lastMouseDownPoint = NSEvent.mouseLocation
+                guard let self else { return }
+                let point = NSEvent.mouseLocation
+                self.lastMouseDownPoint = point
+                if !self.panels.contains(point) {
+                    self.lastCapture = nil
+                    self.lastCaptureProcessID = nil
+                }
             }
         }
 
@@ -123,13 +131,26 @@ final class SelectionCoordinator {
 
     func translateCurrentSelection() {
         Task { [weak self] in
-            guard
-                let self,
-                let capture = await SelectionReader.captureWithFallback()
-            else {
-                return
+            guard let self else { return }
+            let processID = NSWorkspace.shared.frontmostApplication?.processIdentifier
+            let previous = self.lastCapture
+            let previousProcessID = self.lastCaptureProcessID
+            guard let capture = await SelectionReader.captureWithFallback() else { return }
+            let anchor: NSRect
+            if let previous, let processID, processID == previousProcessID,
+               self.lastCapture == previous, self.lastCaptureProcessID == processID,
+               processID == NSWorkspace.shared.frontmostApplication?.processIdentifier,
+               previous.text == capture.text {
+                anchor = previous.anchor
+            } else {
+                anchor = capture.anchor
             }
-            self.translate(capture: capture, showResultImmediately: true)
+            let resolved = SelectionCapture(
+                text: capture.text,
+                anchor: anchor,
+                formattedText: capture.formattedText
+            )
+            self.translate(capture: resolved, showResultImmediately: true)
         }
     }
 
@@ -150,12 +171,18 @@ final class SelectionCoordinator {
         authWaitTask?.cancel()
         panels.hideAll()
         lastCapture = nil
+        lastCaptureProcessID = nil
     }
 
     private func hideBubbleOnKeyPress(_ event: NSEvent) {
-        guard panels.isBubbleVisible,
-              event.cgEvent?.getIntegerValueField(.eventSourceUserData) != SelectionReader.simulatedCopyEventTag
+        guard event.cgEvent?.getIntegerValueField(.eventSourceUserData) != SelectionReader.simulatedCopyEventTag
         else { return }
+
+        if event.type == .keyDown && !isTranslationShortcut(event) {
+            lastCapture = nil
+            lastCaptureProcessID = nil
+        }
+        guard panels.isBubbleVisible else { return }
 
         if event.type == .flagsChanged {
             // flagsChanged 同时报告按下与松开；只在修饰键按下时隐藏。
@@ -174,8 +201,21 @@ final class SelectionCoordinator {
 
         pendingCaptureTask?.cancel()
         pendingCaptureTask = nil
-        lastCapture = nil
         panels.hideBubble()
+    }
+
+    private func isTranslationShortcut(_ event: NSEvent) -> Bool {
+        let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        switch model?.shortcutOption {
+        case .optionD:
+            return event.keyCode == kVK_ANSI_D && modifiers == .option
+        case .controlOptionT:
+            return event.keyCode == kVK_ANSI_T && modifiers == [.control, .option]
+        case .commandShiftT:
+            return event.keyCode == kVK_ANSI_T && modifiers == [.command, .shift]
+        case .disabled, nil:
+            return false
+        }
     }
 
     private func handleMouseUp(clickCount: Int) {
@@ -194,6 +234,7 @@ final class SelectionCoordinator {
         guard isSelectionGesture, isAutoSelectionEnabled else {
             panels.hideBubble()
             lastCapture = nil
+            lastCaptureProcessID = nil
             return
         }
 
@@ -203,6 +244,7 @@ final class SelectionCoordinator {
                 return
             }
             let started = ContinuousClock.now
+            let processID = NSWorkspace.shared.frontmostApplication?.processIdentifier
             guard
                 let capture = await SelectionReader.captureWithFallback(
                     preferredAnchor: mouseLocation
@@ -210,15 +252,18 @@ final class SelectionCoordinator {
             else {
                 guard !Task.isCancelled else { return }
                 self.lastCapture = nil
+                self.lastCaptureProcessID = nil
                 self.panels.hideBubble()
                 return
             }
             guard !Task.isCancelled else { return }
+            guard processID == NSWorkspace.shared.frontmostApplication?.processIdentifier else { return }
             self.logger.info("选区读取耗时 \(String(describing: started.duration(to: .now)), privacy: .public)")
             if capture == self.lastCapture, self.panels.isBubbleVisible {
                 return
             }
             self.lastCapture = capture
+            self.lastCaptureProcessID = processID
             self.panels.showBubble(for: capture)
         }
     }
