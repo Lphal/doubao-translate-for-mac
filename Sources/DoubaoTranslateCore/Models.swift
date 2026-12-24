@@ -68,19 +68,22 @@ public struct TranslationRequest: Equatable, Sendable {
     public let targetLanguageCode: String
     public let service: TranslationService
     public let formattedText: String?
+    public let richTextMode: RichTextMode
 
     public init(
         text: String,
         sourceLanguageCode: String?,
         targetLanguageCode: String,
         service: TranslationService,
-        formattedText: String? = nil
+        formattedText: String? = nil,
+        richTextMode: RichTextMode = .enhanced
     ) {
         self.text = text
         self.sourceLanguageCode = sourceLanguageCode
         self.targetLanguageCode = targetLanguageCode
         self.service = service
         self.formattedText = formattedText
+        self.richTextMode = richTextMode
     }
 
     public var normalizedText: String {

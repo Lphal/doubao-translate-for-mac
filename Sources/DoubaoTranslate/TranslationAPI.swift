@@ -87,6 +87,42 @@ final class TranslationAPI: ObservableObject {
         try request.validate()
 
         do {
+            if request.richTextMode == .enhanced,
+               let formatted = request.normalizedFormattedText,
+               let plan = FormattedTranslationPlan(markdown: formatted) {
+                var results: [TranslationResult] = []
+                // 每批最多三个请求，保持原文顺序并避免一次发出过多请求。
+                for start in stride(from: 0, to: plan.parts.count, by: 3) {
+                    let end = min(start + 3, plan.parts.count)
+                    let batch = try await withThrowingTaskGroup(of: (Int, TranslationResult).self) { group in
+                        for index in start..<end {
+                            let part = plan.parts[index]
+                            let plain = MarkdownTextRenderer.plainText(from: part.text)
+                            let partRequest = TranslationRequest(
+                                text: plain, sourceLanguageCode: request.sourceLanguageCode,
+                                targetLanguageCode: request.targetLanguageCode, service: request.service,
+                                formattedText: part.preserveFormatting ? part.text : nil,
+                                richTextMode: .simple
+                            )
+                            group.addTask {
+                                (index, try await self.translateUsingArticleStream(partRequest))
+                            }
+                        }
+                        var values: [(Int, TranslationResult)] = []
+                        for try await value in group { values.append(value) }
+                        return values.sorted { $0.0 < $1.0 }.map(\.1)
+                    }
+                    results.append(contentsOf: batch)
+                }
+                guard let first = results.first else { throw TranslationAPIError.invalidResponse }
+                return TranslationResult(
+                    sourceText: request.normalizedText,
+                    translatedText: plan.assemble(results.map(\.translatedText)),
+                    detectedSourceLanguageCode: first.detectedSourceLanguageCode,
+                    targetLanguageCode: first.targetLanguageCode,
+                    service: first.service, logID: first.logID, isFormatted: true
+                )
+            }
             return try await translateUsingArticleStream(request)
         } catch let error as TranslationAPIError where error == .authenticationExpired {
             authState = .expired

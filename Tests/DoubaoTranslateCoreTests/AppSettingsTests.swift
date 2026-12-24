@@ -10,14 +10,24 @@ private func makeDefaults() -> UserDefaults {
 }
 
 @Test
-func richTextDefaultsOffAndPersists() {
+func richTextModesDefaultAndPersist() {
     let defaults = makeDefaults()
     let settings = AppSettings(defaults: defaults)
-    #expect(!settings.richTextEnabled)
-    settings.richTextEnabled = true
-    #expect(AppSettings(defaults: defaults).richTextEnabled)
-    settings.richTextEnabled = false
-    #expect(!AppSettings(defaults: defaults).richTextEnabled)
+    #expect(settings.richTextMode == .none)
+    for mode in RichTextMode.allCases {
+        settings.richTextMode = mode
+        #expect(AppSettings(defaults: defaults).richTextMode == mode)
+    }
+}
+
+@Test
+func legacyRichTextSettingMigratesWithoutOverridingNewMode() {
+    let defaults = makeDefaults()
+    defaults.set(true, forKey: "richTextEnabled")
+    let settings = AppSettings(defaults: defaults)
+    #expect(settings.richTextMode == .enhanced)
+    settings.richTextMode = .none
+    #expect(AppSettings(defaults: defaults).richTextMode == .none)
 }
 
 @Test

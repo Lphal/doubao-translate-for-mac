@@ -111,10 +111,17 @@ struct SettingsView: View {
             }
 
             Section("翻译") {
-                Toggle("保留富文本格式", isOn: Binding(
-                    get: { model.richTextEnabled },
-                    set: { model.setRichTextEnabled($0) }
-                ))
+                Picker("保留富文本格式", selection: Binding(
+                    get: { model.richTextMode },
+                    set: { model.setRichTextMode($0) }
+                )) {
+                    ForEach(RichTextMode.allCases, id: \.self) { mode in
+                        Text(mode.displayName).tag(mode)
+                    }
+                }
+                Text("简单保留将格式化文本整体翻译；增强保留会拆分处理标题和链接。保留格式时，划词可能需要临时使用剪贴板。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
                 LabeledContent("当前服务", value: model.service.displayName)
                 LabeledContent("目标语言", value: model.targetDisplayName)
             }

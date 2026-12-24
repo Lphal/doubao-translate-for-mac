@@ -151,7 +151,8 @@ private struct BlockStyle {
         }
 
         attributes[.font] = resolvedFont
-        if run.link != nil {
+        if let link = run.link {
+            attributes[.link] = link
             attributes[.foregroundColor] = NSColor.linkColor
             attributes[.underlineStyle] = NSUnderlineStyle.single.rawValue
         }

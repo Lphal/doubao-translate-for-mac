@@ -1,5 +1,17 @@
 import Foundation
 
+public enum RichTextMode: String, CaseIterable, Sendable {
+    case none, simple, enhanced
+
+    public var displayName: String {
+        switch self {
+        case .none: "不保留"
+        case .simple: "简单保留"
+        case .enhanced: "增强保留"
+        }
+    }
+}
+
 public enum GlobalShortcutOption: String, CaseIterable, Codable, Sendable {
     case optionD
     case controlOptionT
@@ -48,6 +60,7 @@ public final class AppSettings: @unchecked Sendable {
         static let onboardingCompleted = "onboardingCompleted"
         static let selectionTranslationEnabled = "selectionTranslationEnabled"
         static let richTextEnabled = "richTextEnabled"
+        static let richTextMode = "richTextMode"
         static let selectionBlacklist = "selectionBlacklist"
         static let selectionResultMaxLines = "selectionResultMaxLines"
         static let mainInputMaxLines = "mainInputMaxLines"
@@ -100,9 +113,14 @@ public final class AppSettings: @unchecked Sendable {
         set { defaults.set(newValue, forKey: Key.onboardingCompleted) }
     }
 
-    public var richTextEnabled: Bool {
-        get { defaults.bool(forKey: Key.richTextEnabled) }
-        set { defaults.set(newValue, forKey: Key.richTextEnabled) }
+    public var richTextMode: RichTextMode {
+        get {
+            if let value = defaults.string(forKey: Key.richTextMode) {
+                return RichTextMode(rawValue: value) ?? .none
+            }
+            return defaults.bool(forKey: Key.richTextEnabled) ? .enhanced : .none
+        }
+        set { defaults.set(newValue.rawValue, forKey: Key.richTextMode) }
     }
 
     /// 划词总开关，默认开启。

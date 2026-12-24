@@ -55,7 +55,8 @@ final class AppModel: ObservableObject {
     @Published private(set) var accessibilityGranted = AccessibilityPermission.isTrusted
     @Published private(set) var shortcutOption: GlobalShortcutOption
     @Published private(set) var selectionTranslationEnabled: Bool
-    @Published private(set) var richTextEnabled: Bool
+    @Published private(set) var richTextMode: RichTextMode
+    var richTextEnabled: Bool { richTextMode != .none }
     @Published private(set) var selectionBlacklist: [BlacklistedApp]
     @Published var activeSheet: AppSheet?
 
@@ -136,7 +137,7 @@ final class AppModel: ObservableObject {
         self.mainOutputMaxLines = settings.mainOutputMaxLines
         self.shortcutOption = settings.shortcut
         self.selectionTranslationEnabled = settings.selectionTranslationEnabled
-        self.richTextEnabled = settings.richTextEnabled
+        self.richTextMode = settings.richTextMode
         self.selectionBlacklist = settings.selectionBlacklist
     }
 
@@ -291,9 +292,9 @@ final class AppModel: ObservableObject {
         )
     }
 
-    func setRichTextEnabled(_ enabled: Bool) {
-        richTextEnabled = enabled
-        settings.richTextEnabled = enabled
+    func setRichTextMode(_ mode: RichTextMode) {
+        richTextMode = mode
+        settings.richTextMode = mode
     }
 
     func updateInputFormattedText(_ formattedText: String?) {
@@ -491,7 +492,8 @@ final class AppModel: ObservableObject {
             sourceLanguageCode: sourceLanguageCode,
             targetLanguageCode: targetLanguageCode,
             service: service,
-            formattedText: richTextEnabled ? formattedText : nil
+            formattedText: richTextEnabled ? formattedText : nil,
+            richTextMode: richTextMode
         )
 
         do {
