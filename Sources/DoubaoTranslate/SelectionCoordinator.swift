@@ -9,6 +9,8 @@ final class SelectionCoordinator {
     private var globalMouseMonitor: Any?
     private var globalMouseDownMonitor: Any?
     private var localMouseMonitor: Any?
+    private var globalKeyMonitor: Any?
+    private var localKeyMonitor: Any?
     private var lastMouseDownPoint: NSPoint?
     private var pendingCaptureTask: Task<Void, Never>?
     private var authWaitTask: Task<Void, Never>?
@@ -78,6 +80,19 @@ final class SelectionCoordinator {
             }
             return event
         }
+
+        // 全局监听覆盖其他应用，本地监听覆盖豆包翻译自身；均不拦截按键。
+        globalKeyMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.keyDown, .flagsChanged]) { [weak self] event in
+            Task { @MainActor in
+                self?.hideBubbleOnKeyPress(event)
+            }
+        }
+        localKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .flagsChanged]) { [weak self] event in
+            MainActor.assumeIsolated {
+                self?.hideBubbleOnKeyPress(event)
+            }
+            return event
+        }
     }
 
     func stop() {
@@ -96,6 +111,14 @@ final class SelectionCoordinator {
             NSEvent.removeMonitor(localMouseMonitor)
         }
         localMouseMonitor = nil
+        if let globalKeyMonitor {
+            NSEvent.removeMonitor(globalKeyMonitor)
+        }
+        globalKeyMonitor = nil
+        if let localKeyMonitor {
+            NSEvent.removeMonitor(localKeyMonitor)
+        }
+        localKeyMonitor = nil
     }
 
     func translateCurrentSelection() {
@@ -127,6 +150,32 @@ final class SelectionCoordinator {
         authWaitTask?.cancel()
         panels.hideAll()
         lastCapture = nil
+    }
+
+    private func hideBubbleOnKeyPress(_ event: NSEvent) {
+        guard panels.isBubbleVisible,
+              event.cgEvent?.getIntegerValueField(.eventSourceUserData) != SelectionReader.simulatedCopyEventTag
+        else { return }
+
+        if event.type == .flagsChanged {
+            // flagsChanged 同时报告按下与松开；只在修饰键按下时隐藏。
+            let flag: NSEvent.ModifierFlags
+            switch event.keyCode {
+            case 54, 55: flag = .command
+            case 56, 60: flag = .shift
+            case 58, 61: flag = .option
+            case 59, 62: flag = .control
+            case 63: flag = .function
+            case 57: flag = .capsLock
+            default: return
+            }
+            guard event.keyCode == 57 || event.modifierFlags.contains(flag) else { return }
+        }
+
+        pendingCaptureTask?.cancel()
+        pendingCaptureTask = nil
+        lastCapture = nil
+        panels.hideBubble()
     }
 
     private func handleMouseUp(clickCount: Int) {

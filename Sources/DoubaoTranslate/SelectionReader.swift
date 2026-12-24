@@ -11,6 +11,7 @@ struct SelectionCapture: Equatable {
 
 enum SelectionReader {
     private static let accessibilityMessagingTimeout: Float = 0.75
+    static let simulatedCopyEventTag: Int64 = 0x4442544C434F5059
 
     @MainActor private static var isCopyFallbackActive = false
 
@@ -220,6 +221,8 @@ enum SelectionReader {
         }
         keyDown.flags = .maskCommand
         keyUp.flags = .maskCommand
+        keyDown.setIntegerValueField(.eventSourceUserData, value: simulatedCopyEventTag)
+        keyUp.setIntegerValueField(.eventSourceUserData, value: simulatedCopyEventTag)
         keyDown.post(tap: .cghidEventTap)
         keyUp.post(tap: .cghidEventTap)
 
